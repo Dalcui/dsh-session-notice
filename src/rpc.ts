@@ -14,6 +14,14 @@
  *   POST /plugins/dsh-session-notice/set     → 写 server/key/group（key 仅新值）
  *   POST /plugins/dsh-session-notice/toggle  → 翻转某会话「会通知」状态
  *   POST /plugins/dsh-session-notice/test    → ping → push →（失败才）register 三步连通测试
+ *
+ * 认证策略（dsh 0.3 起）：四条路由都显式声明 `auth: 'required'`。0.3 的
+ * `dsh-host-webserver` 给路由加了认证策略、缺省即 `required`，由部署的
+ * `webserver/authorize` 提供方（标准 Web 组合里是 dsh-client-connection 的
+ * Token 登录 Cookie）裁决；能看见本插件卡片的浏览器必然已登录（0.3 的 SPA
+ * index 本身就要认证），故不改变任何用户可见行为，只是不再绕过平台认证。
+ * 0.2.x 的 `WebRoute` 没有该字段，`register` 直接忽略多余键，行为与旧版一致。
+ * 本插件自己的 `trustedRequest` 仍是独立的来源闸门（见下方注释），两层叠加。
  * @module dsh-session-notice/rpc
  */
 
@@ -37,6 +45,22 @@ export const ROUTE_PREFIX = '/plugins/dsh-session-notice'
 
 /** 请求体上限（配置字段都很小）。 */
 const BODY_LIMIT = 64 * 1024
+
+/**
+ * 路由认证策略（dsh 0.3 的 `WebRoute.auth`）。
+ *
+ * `'required'` = 交给部署自身的身份认证（标准 Web 组合里是 Token 登录 Cookie）。
+ * 0.2.x 的 `register` 不认识该键、直接忽略，因此同一份产物在旧运行时行为不变。
+ */
+const ROUTE_AUTH = 'required' as const
+
+/** 本插件注册的路由形状（0.2.x 类型没有 auth，故本地声明最小并集）。 */
+interface BarkRoute {
+  kind: 'exact'
+  path: string
+  auth: typeof ROUTE_AUTH
+  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+}
 
 /** RPC 层依赖（由插件入口绑定 settings 持久化）。 */
 export interface BarkRpcDeps {
@@ -529,7 +553,7 @@ export function registerBarkRpc(ctx: Context, deps: BarkRpcDeps): void {
         // 0.1.7 对重复 (kind, path) 路由注册直接 throw：极端 HMR/重载时序下若旧 fiber 的
         // disposer 尚未执行、新注册先到，单个失败不应带崩全部四个路由；首次失败 1s 后
         // 重试一次（旧 fiber 的 disposer 通常在该窗口内完成），仍失败才跳过并告警。
-        const register = (route: { kind: 'exact'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void> }): (() => void) | null => {
+        const register = (route: BarkRoute): (() => void) | null => {
           try {
             return webCtx.webServer.register(route)
           } catch (error) {
@@ -553,21 +577,25 @@ export function registerBarkRpc(ctx: Context, deps: BarkRpcDeps): void {
           register({
             kind: 'exact',
             path: `${ROUTE_PREFIX}/state`,
+            auth: ROUTE_AUTH,
             handler: wrap('GET', (_req, res) => handleState(deps, res), getTrustedHosts),
           }),
           register({
             kind: 'exact',
             path: `${ROUTE_PREFIX}/set`,
+            auth: ROUTE_AUTH,
             handler: wrap('POST', (req, res) => handleSet(deps, req, res), getTrustedHosts),
           }),
           register({
             kind: 'exact',
             path: `${ROUTE_PREFIX}/toggle`,
+            auth: ROUTE_AUTH,
             handler: wrap('POST', (req, res) => handleToggle(deps, req, res), getTrustedHosts),
           }),
           register({
             kind: 'exact',
             path: `${ROUTE_PREFIX}/test`,
+            auth: ROUTE_AUTH,
             handler: wrap('POST', (req, res) => handleTest(deps, res), getTrustedHosts),
           }),
         ].filter((dispose): dispose is () => void => dispose !== null)

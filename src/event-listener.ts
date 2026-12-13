@@ -5,12 +5,14 @@
  * - 回合结束必须以 `ctx.on('session/event')` 监听并按 `event.type === 'turn/end'`
  *   分派；`agent/turn-stopping` 只在自然收尾触发、会漏 abort/error；`ctx.on('turn/end')`
  *   永不触发；
- * - 最后文本：倒序扫 `session.snapshotEvents()` 取 `assistant/message` 的 text blocks
- *   （Session 类没有 `events` getter，参考插件那处写法在本机是 undefined）。
- *   `snapshotEvents` 在 0.2.2 标注 `@deprecated`（平台收敛同步读事件写法），运行时
- *   仍在且行为不变；本插件只在 `turn/end` 后一次性倒序取末条助手文本，不做热路径轮询，
- *   且 0.2.2 生态活跃插件（dsh-notifier、dsh-better-sidebar）同样仍在用它。若后续
- *   版本真的要移除，替代面是 `deriveMessages()`（折叠出的 LLM 历史）。
+ * - 最后文本：优先读 `session.deriveMessages()`（surface 折叠出的 LLM 历史，
+ *   0.2.2 与 0.3 都有且不是 deprecated），倒序找最后一条带非空 text block 的
+ *   assistant 消息。`snapshotEvents()` 的 @deprecated 注解在 0.2.2-rc.5 就已存在、
+ *   0.3.0-rc.1 注解文本与之完全相同（new calls are prohibited），既有逻辑可暂缓
+ *   迁移，因此只在 `deriveMessages` 缺席或抛错时回退到
+ *   `snapshotEvents()` —— 兼容测试替身与更老的运行时。回退结果不再合并：
+ *   `deriveMessages()` 成功时以其为准，避免把 compaction / rewind 已撤下的
+ *   assistant 文本重新推出去。
  * @module dsh-session-notice/event-listener
  */
 
@@ -22,7 +24,18 @@ import { composeBody, intentOfTurnEnd, type NotificationIntent } from './intent.
 export interface SessionLike {
   id: string
   header?: { cwd?: string }
+  /**
+   * surface 折叠出的 LLM 历史（dsh 0.2.2 与 0.3 都提供，且未标 deprecated）。
+   * 可选：测试替身与更老的运行时可能没有。
+   */
+  deriveMessages?(): readonly MessageLike[]
   snapshotEvents(): readonly SessionEventLike[]
+}
+
+/** 与 dsh-llm Message 兼容的最小形状（只关心 role 与 content blocks）。 */
+export interface MessageLike {
+  role?: string
+  content?: ReadonlyArray<{ type?: string; text?: string }>
 }
 
 /** 与 SessionEvent 兼容的最小形状。 */
@@ -36,22 +49,54 @@ export interface SessionEventLike {
   }
 }
 
-/** 从会话日志取最后一条助手文本（倒序扫 assistant/message 的 text blocks）。 */
-export function lastAssistantText(session: SessionLike): string {
-  const events = session.snapshotEvents()
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event?.type !== 'assistant/message') continue
-    const blocks = event.data?.message?.content
-    if (!Array.isArray(blocks)) continue
-    const text = blocks
-      .filter((block): block is { type: 'text'; text: string } => block?.type === 'text' && typeof block.text === 'string')
-      .map((block) => block.text)
-      .join('\n')
-      .trim()
+/** 拼接一条消息里的非空 text blocks（跳过 reasoning / tool 等）。 */
+function textOfBlocks(blocks: ReadonlyArray<{ type?: string; text?: string }> | undefined): string {
+  if (!Array.isArray(blocks)) return ''
+  return blocks
+    .filter((block): block is { type: 'text'; text: string } => block?.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text)
+    .join('\n')
+    .trim()
+}
+
+/** 从 deriveMessages() 的 LLM 历史里倒序取最后一条助手文本。 */
+function lastAssistantTextOfMessages(messages: readonly MessageLike[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role !== 'assistant') continue
+    const text = textOfBlocks(message.content)
     if (text.length > 0) return text
   }
   return ''
+}
+
+/** 从会话日志取最后一条助手文本（倒序扫 assistant/message 的 text blocks）。 */
+function lastAssistantTextOfEvents(events: readonly SessionEventLike[]): string {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event?.type !== 'assistant/message') continue
+    const text = textOfBlocks(event.data?.message?.content)
+    if (text.length > 0) return text
+  }
+  return ''
+}
+
+/**
+ * 从会话取最后一条助手文本。
+ *
+ * 优先 `deriveMessages()`（surface 折叠后的历史，compaction / rewind 已撤下的
+ * 文本不会复活）；它缺席或抛错时才回退到 `snapshotEvents()`（测试替身与更老的
+ * 运行时）。`deriveMessages()` 成功返回时以其为准，不与回退结果合并。
+ */
+export function lastAssistantText(session: SessionLike): string {
+  if (typeof session.deriveMessages === 'function') {
+    try {
+      return lastAssistantTextOfMessages(session.deriveMessages())
+    } catch {
+      // 回退到事件日志；下面若也失败则按无文本处理。
+    }
+  }
+  return lastAssistantTextOfEvents(session.snapshotEvents())
 }
 
 /** 有界去重账本：每会话:seq 一条，24h 窗口 + LRU 上限。 */

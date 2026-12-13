@@ -11,9 +11,9 @@ DSH（DeepSeek Harness）会话 Bark 通知插件：在会话界面点一个按�
 
 ## 安装
 
-> **版本要求**：适配 dsh **0.1.5 – 0.2.2-rc.1**（本机 0.2.2-rc.1 实测通过）。
+> **版本要求**：适配 dsh **0.1.5 – 0.3.0**（0.2.2-rc.5、0.3.0-rc.1 均本机实测通过）。
 >
-> - dsh **0.2.0** 起（本仓库 0.2.1 起）：插件需在 `peerDependencies` 声明兼容的 dsh 运行时版本，否则启动时被跳过加载（`Plugin ... is incompatible with dsh ...`）。本仓库已声明 `^0.1.5-rc.1 || ^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.2.2-rc.1`；门禁比较用 `includePrerelease`，故 `^0.2.0-rc.1` 在运行时侧已覆盖整个 0.2.x，追加 `^0.2.2-rc.1` 分支是为了让 `npm install` 把类型包解析到 0.2.2（默认 semver 解析不放行其他 tuple 的预发布版）。dsh 0.2.0 **运行时**取消 cause 收敛为 `user/parent/disposed/hook`；**持久化**联合类型仍保留 `legacy`（无 cause 的 0.1.x 旧记录），本插件照常识别并归入「用户主动停止不通知」静默链。
+> - dsh **0.2.0** 起（本仓库 0.2.1 起）：插件需在 `peerDependencies` 声明兼容的 dsh 运行时版本，否则启动时被跳过加载（`Plugin ... is incompatible with dsh ...`）。本仓库已声明 `^0.1.5-rc.1 || ^0.1.7-rc.1 || ^0.2.0-rc.1 || ^0.2.2-rc.1 || ^0.3.0-rc.1`；门禁比较用 `includePrerelease`，故 `^0.2.0-rc.1` 在运行时侧已覆盖整个 0.2.x，追加 `^0.2.2-rc.1` / `^0.3.0-rc.1` 分支是为了让 `npm install` 把类型包解析到对应版本（默认 semver 解析不放行其他 tuple 的预发布版），`^0.3.0-rc.1` 同时覆盖 0.3.0 正式版。dsh 0.2.0 **运行时**取消 cause 收敛为 `user/parent/disposed/hook`；**持久化**联合类型仍保留 `legacy`（无 cause 的 0.1.x 旧记录），本插件照常识别并归入「用户主动停止不通知」静默链。
 > - dsh **0.1.7**（0.1.7-rc.2 起可用）：dsh-settings 重构（`settings.register` 移除，改为插件 `Config` 导出 + volatile 字段 + `ctx.settings.describe/update`；客户端设置入口从 `settings.plugin.item` 迁移到 `plugins.bundle.config`）。
 > - dsh **0.1.5** 及以下旧版请用本仓库 0.1.5 时代的历史提交。
 
@@ -64,6 +64,24 @@ dsh plugin --profile web add github:Dalcui/dsh-session-notice
 - **HTTP 路由而非 connection.rpc**：`ctx.connection.rpc.handle` 在本机 0.1.5-rc.1 上会用调用者 fiber 访问 `ctx.webServer` 而抛 `cannot get property "webServer" without inject`，导致整个 profile 崩溃循环。因此改用与 `dsh-codebuddy-cli` 相同的写法：`ctx.inject(['webServer'], webCtx => webCtx.webServer.register({ kind: 'exact', path: '/plugins/dsh-session-notice/*' }))`，客户端直接 `fetch`。4 个路由逐个 try/catch（dsh 0.1.7 起对重复路由注册直接 throw，防止极端 HMR 时序下全部路由丢失）。
 - **卡片样式**：`dsh-client-ui-settings-plugins` 不导出 `PluginCard`（跨插件值导入被纯度门禁禁止），故自写 CSS 复刻原生观感（`--dsw-alias-*` 主题变量、12px 圆角、34px 输入框、15/13 字号）。
 - **group 归一化**：trim + 去控制字符 + ≤40 字节；归一后为空则**省略字段**（`group:""` 会形成空名分组），超限回退 `<basename> · <sha1(cwd) 前 6>`。
+
+## 0.3.0 适配
+
+dsh 0.3.0-rc.1（本机实测，2026-12-13）。**目标：适配 0.3 的同时保持 0.2.x 兼容**；默认 web 组合的登录态与路由鉴权是本轮主要的行为面变化。
+
+- **路由鉴权（显式声明，兼容两版）**：`dsh-host-webserver` 的 `WebRoute` 新增 `auth?: 'required' | 'anonymous' | (req) => policy`，0.3 的 `authPolicy()` 就是 `auth ?? 'required'`——显式写 `auth: 'required'` 与缺省等价，属显式化 + 纵深防御，不是必须改动。四条 RPC 路由都声明 `auth: 'required'`：0.3 标准 web profile 由 `dsh-client-connection` 提供 `webserver/authorize`（Token 登录 Cookie），SPA 首页本身也是 `required`，所以能看到界面的浏览器必然已登录、同源 fetch 自然带 Cookie；0.2.2 的 `register` 会忽略这个多余键，行为完全不变。`trustedRequest`（Host 白名单 + Sec-Fetch-Site / Origin）仍保留，作为插件自己的纵深防御。
+- **末条助手文本改走 `deriveMessages()`**：`snapshotEvents()` 的 `@deprecated` 注解在 0.2.2-rc.5 就已存在，0.3.0-rc.1 的注解文本与之完全相同（含 new calls are prohibited），并非 0.3 新增。`lastAssistantText` 现在优先调用可选方法 `session.deriveMessages()`（倒序找 assistant 的非空 text block），方法缺席或抛错时回退 `snapshotEvents()`。**`deriveMessages()` 返回空数组时不合并日志**：compaction 后旧文本不应被重新推出去。`deriveMessages` 在 0.2.2 也存在且未标 deprecated，因此这条路径对两个版本都成立——注意这也意味着 **0.2.x 的「末条文本」来源从原始事件日志换成了 surface 折叠历史**（compaction / rewind 后不会复活旧文本，语义更好，但属于老版本上的行为变化）。
+- **会话头部 `sessionId` 改由 inject 位置参数注入**：`conversation.session.header.utilities` 的 `inject` 从 `() => ({ rpc })` 改为 `(sessionId: string) => ({ rpc, sessionId })`。两版本 `InjectParams` 都是 `[sessionId, actions?]`、renderer 的 `runInject` 都把 `binding.key` 作为首参 push。两个版本的 `dsh-client-ui-session` 都仍声明 `SessionStandardProps.sessionId`，并非 0.3 删字段；0.3 报缺字段的真实原因是本轮 devDeps 没装 `dsh-client-ui-session`，`ui-slots` 的空基座 `interface SessionStandardProps {}` 没被合并，`props.sessionId` 在类型环境里不可见。改用位置参数后不再依赖 SlotMap 的声明合并，两个版本都更稳。
+- **React 19**：0.3 客户端依赖 `react ^19.3.1`（0.2.2 是 `^18.2.0`），peer 放宽为 `^18.2.0 || ^19.0.0`；`React.CSSProperties` 改为 `import type { CSSProperties }`，产物仍只 `require('react')` / `react/jsx-runtime`，两版本 seed word 不变。
+- **依赖范围**：peer 追加 `^0.3.0-rc.1`（ui-slots / host-webserver / session / settings）；`cosmokit` 增补 `~1.10.0`（1.9 → 1.10 源码 diff 完全一致，`isVolatile` 仍用 `Symbol.for('cosmokit.volatile.write')`，跨副本安全）；schemastery 3.19 → 3.20 同样零差异；cordis 4.1 → 4.2 的 `ctx.root` symbol 化、`emit` 聚合 AggregateError 均不影响本插件。devDeps 全部升到 `^0.3.0-rc.1`，并补 `dsh-client-ui-slots` / `dsh-client-store`（0.3 客户端类型入口所需）。
+- **复核未变**：`turn/end` 六种 reason 与取消 cause、`session/event(session, event)`、`dsh-settings` 的 `describe/update` 契约与 volatile 机制、`dsh-user-approval` 的 `approval/asked`、`user-questions/request`、`userQuestions` 投影形状、两个 slot 名与 `ctx.slots.register/inject`、客户端 bundle 的 `window.__ModuleLoader__.load` 格式、`webServer.register` 的 exact → 最长 prefix → fallback 匹配顺序与重复注册 throw。
+- **验证方法（隔离实例，真机）**：独立 `DSH_HOME` + `--from-default-profile web` 建 profile、`dsh plugin add link:` 本仓库，用 0.3 自带的 Node 24.22.3 起在 3099：
+  1. 未登录 `GET /plugins/dsh-session-notice/state` → **401**；对照：不存在路径（`/plugins/dsh-session-notice/definitely-not-a-route`、`/totally-unknown-path-xyz`）→ **404**，`/` → 401，证明 401 来自「这条 exact 路由存在且要求认证」，不是 SPA fallback 冒充；
+  2. 带 `?token=` 登录（303 + Cookie）后同请求 → **200**，返回 schema 默认值；
+  3. `POST /toggle` / `POST /set` → 200，profile `cordis.patch.yml` 里 `bark-notify.config.enabledSessions/group/maxBodyChars/interventionNotify` 正确落盘，再次 `GET /state` 回读一致；
+  4. 浏览器打开插件管理页 → 已安装列表显示 `dsh-session-notice v0.3.2`、bundle `bark-notify` 状态「运行中」；详情页 `plugins.bundle.config` 卡片渲染并回填（`probe-group` / 300 / key 未配置），控制台零报错；
+  5. `npm run typecheck` / `typecheck:client` / `build` / `npm test` 在 0.2.2 与 0.3 两套 node_modules 下均通过，测试 **142/142**；两套环境 `lib/` 产物 `diff -rq` 完全一致。
+  - 已知缺口：隔离实例没有模型凭据，无法建会话，**铃铛的渲染与点击未真机验证**；它影响本次 inject 改动，目前只有静态推断（`runInject` 传 `binding.key`、entries 无 prop 重叠断言），不能当作实测结论。
 
 ## 0.2.2 适配
 
@@ -120,9 +138,9 @@ dsh-settings 0.1.7 重构了插件设置契约（本机 0.1.7-rc.2 实测）：
 ## 开发
 
 ```bash
-npm install                    # 根 peerDependencies 会被自动装上，类型检查所需 @deepseek-ai/* 即来自这里（0.2.2 运行时对齐 0.2.2-rc.1 / cordis 4.1.0 / cosmokit 1.9.0 / schemastery 3.19.0）
+npm install                    # 根 peerDependencies 会被自动装上，类型检查所需 @deepseek-ai/* 即来自这里（默认解析到 0.3.0-rc.1 / cordis 4.2.0 / cosmokit 1.10.0 / schemastery 3.20.0；兼容 0.2.2 时锁到该版本即可）
 npm run build                    # tsc（Host 半）+ esbuild（浏览器半 → lib/client.js）
-npm test                         # node:test（115 用例：纯函数 + 有状态 mock + 假接线；HTTPS 两例需 PATH 上有 openssl，Git 自带于 C:\Program Files\Git\usr\bin）
+npm test                         # node:test（142 用例：纯函数 + 有状态 mock + 假接线 + 路由鉴权；HTTPS 两例需 PATH 上有 openssl，Git 自带于 C:\Program Files\Git\usr\bin）
 npm run typecheck                # Host 半（tsconfig.json；exclude src/client）
 npm run typecheck:client         # 浏览器半（tsconfig.client.json；Bundler 解析 + DOM lib）
 ```

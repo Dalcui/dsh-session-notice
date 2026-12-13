@@ -14,6 +14,14 @@
  *   POST /plugins/dsh-session-notice/set     → 写 server/key/group（key 仅新值）
  *   POST /plugins/dsh-session-notice/toggle  → 翻转某会话「会通知」状态
  *   POST /plugins/dsh-session-notice/test    → ping → push →（失败才）register 三步连通测试
+ *
+ * 认证策略（dsh 0.3 起）：四条路由都显式声明 `auth: 'required'`。0.3 的
+ * `dsh-host-webserver` 给路由加了认证策略、缺省即 `required`，由部署的
+ * `webserver/authorize` 提供方（标准 Web 组合里是 dsh-client-connection 的
+ * Token 登录 Cookie）裁决；能看见本插件卡片的浏览器必然已登录（0.3 的 SPA
+ * index 本身就要认证），故不改变任何用户可见行为，只是不再绕过平台认证。
+ * 0.2.x 的 `WebRoute` 没有该字段，`register` 直接忽略多余键，行为与旧版一致。
+ * 本插件自己的 `trustedRequest` 仍是独立的来源闸门（见下方注释），两层叠加。
  * @module dsh-session-notice/rpc
  */
 import type { IncomingMessage } from 'node:http';

@@ -9,7 +9,10 @@
  *     dsh-settings 0.1.7 移除了 `settings.plugin.item`，插件配置入口统一改为
  *     插件管理页的 bundle/row 配置 slot；
  *  2. `conversation.session.header.utilities`（id 'bark-notify-toggle'）——
- *     会话头部常驻切换按钮，绑定当前会话（standardProps 提供 sessionId）。
+ *     会话头部常驻切换按钮，绑定当前会话：sessionId 走注册时的 inject 位置参数
+ *     （0.2.2 / 0.3 的 InjectParams 都是 [sessionId, actions?]；两版 ui-session
+ *     都仍声明 SessionStandardProps.sessionId，0.3 报缺字段只是因为本轮 devDeps
+ *     未装 ui-session、空基座未合并，位置参数不依赖该声明合并）。
  * @module dsh-session-notice/client
  */
 
@@ -84,14 +87,15 @@ export function apply(ctx: Context): void {
     ),
   )
 
-  // 会话头部切换按钮（session 级，standardProps 自带 sessionId）。
+  // 会话头部切换按钮（session 级；sessionId 由 inject 位置参数注入，
+  // 0.2.2 与 0.3 的 InjectParams 都是 (sessionId, actions?)，见上方注释）。
   ctx.slots.inject('conversation.session.header.utilities', () =>
     ctx.slots.register(
       {
         name: 'conversation.session.header.utilities',
         id: 'bark-notify-toggle',
         order: 20,
-        inject: () => ({ rpc }),
+        inject: (sessionId: string) => ({ rpc, sessionId }),
       },
       ToggleButton,
     ),

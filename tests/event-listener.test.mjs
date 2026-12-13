@@ -27,6 +27,36 @@ test('lastAssistantText：倒序取最后一条助手文本，跳过非文本块
   assert.equal(lastAssistantText(fakeSession([{ type: 'assistant/message', data: { message: { content: [{ type: 'reasoning', text: 'x' }] } } }])), '')
 })
 
+test('lastAssistantText：优先 deriveMessages（surface 历史），不读事件日志', () => {
+  const session = {
+    ...fakeSession([assistantEvent('日志答案')]),
+    deriveMessages: () => [
+      { role: 'user', content: [{ type: 'text', text: '问题' }] },
+      { role: 'assistant', content: [{ type: 'reasoning', text: '想一想' }, { type: 'text', text: 'surface 答案' }] },
+      { role: 'tool', content: [{ type: 'text', text: '工具结果' }] },
+    ],
+  }
+  assert.equal(lastAssistantText(session), 'surface 答案')
+})
+
+test('lastAssistantText：deriveMessages 抛错 → 回退事件日志', () => {
+  const session = {
+    ...fakeSession([assistantEvent('日志兜底')]),
+    deriveMessages: () => {
+      throw new Error('surface unavailable')
+    },
+  }
+  assert.equal(lastAssistantText(session), '日志兜底')
+})
+
+test('lastAssistantText：deriveMessages 返回空历史时不与日志合并（compaction 后不复活旧文本）', () => {
+  const session = {
+    ...fakeSession([assistantEvent('已被 compaction 撤下的旧文本')]),
+    deriveMessages: () => [],
+  }
+  assert.equal(lastAssistantText(session), '')
+})
+
 test('dedup：同 key 24h 内只过一次；不同 key 独立', () => {
   const ledger = createDedupLedger()
   assert.equal(ledger.test('a'), true)
